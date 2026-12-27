@@ -125,5 +125,5 @@ export function getFeatureOffset(
     const ep = rotG[0] as number;
     return { ox: Math.cos(EDGE_ANGLES[ep]) * R * 0.48, oy: Math.sin(EDGE_ANGLES[ep]) * R * 0.48, dir: ep };
   }
-  return { ox: 0, oy: 0, dir: -1 };
+  return { ox: R * 0.38, oy: R * 0.30, dir: -1 };
 }

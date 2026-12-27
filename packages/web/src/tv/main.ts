@@ -9,13 +9,15 @@ import {
   hexToPixel,
   joinLobby,
   placeConductor,
+  redrawHand,
   rotatePreview,
   selectTile,
   setClientConnected,
   setPreview,
   startGame,
   TILE_TEMPLATES,
-  type GameState
+  type GameState,
+  type TileInstance
 } from '@critter-metro/engine';
 import {
   drawAnimal,
@@ -57,6 +59,29 @@ let lastCelebrationSeq = 0;
 let lastPopupSeq = 0;
 let lastToastSeq = 0;
 let toastTimer: number | null = null;
+
+// Pre-rendered mini tile template canvases for the right sidebar (built once!)
+const deckTileElements = new Map<string, { item: HTMLElement; badge: HTMLElement }>();
+
+function initDeckSidebar() {
+  const grid = document.getElementById('deckBreakdown')!;
+  grid.innerHTML = '';
+  deckTileElements.clear();
+  for (const tpl of TILE_TEMPLATES) {
+    const { count, ...rest } = tpl;
+    const dummyTile: TileInstance = { ...rest, uid: 0 };
+    const item = document.createElement('div');
+    item.className = 'deck-tile-item';
+    item.title = tpl.name;
+    item.appendChild(renderMiniTileCanvas(dummyTile, 54));
+    const badge = document.createElement('span');
+    badge.className = 'deck-count-badge';
+    badge.textContent = `×${count}`;
+    item.appendChild(badge);
+    grid.appendChild(item);
+    deckTileElements.set(tpl.id, { item, badge });
+  }
+}
 
 function showToast(text: string) {
   const el = document.getElementById('toast')!;
@@ -145,13 +170,15 @@ function handlePhoneAction(clientId: string, action: PhoneAction) {
     startGame(state);
     SFX.conductor();
   } else {
-    // Turn actions require active player ownership
     const active = state.players[state.currentPlayer];
     if (!active || active.isBot || active.clientId !== clientId) return;
 
     if (action.type === 'selectTile') {
-      selectTile(state, action.source, action.idx);
+      selectTile(state, action.idx);
       SFX.tap();
+    } else if (action.type === 'redrawHand') {
+      redrawHand(state);
+      SFX.rotate();
     } else if (action.type === 'preview') {
       setPreview(state, action.q, action.r, action.rot);
       SFX.tap();
@@ -217,17 +244,16 @@ async function loadJoinInfo() {
 function updateTVUI() {
   const isLobby = state.phase === 'lobby';
   document.getElementById('lobbyOverlay')!.classList.toggle('hidden', !isLobby);
-  document.getElementById('gameFooter')!.classList.toggle('hidden', isLobby);
+  document.getElementById('deckSidebar')!.classList.toggle('hidden', isLobby);
   document.getElementById('tvPlayAgainBtn')!.classList.toggle('hidden', state.phase !== 'gameover');
 
   document.getElementById('turnsLeftCount')!.textContent = isLobby ? '—' : String(state.turnsLeft);
 
   const cur = state.players[state.currentPlayer];
   const statusEl = document.getElementById('tvStatus')!;
-  if (isLobby) statusEl.textContent = 'Scan the QR code with your phones to join!';
-  else if (state.phase === 'place') statusEl.textContent = `${cur.name}'s turn — placing a tile from their phone`;
-  else if (state.phase === 'conductor') statusEl.textContent = `${cur.name} — choosing a conductor on their phone`;
-  else statusEl.textContent = 'Match Complete!';
+  statusEl.classList.toggle('hidden', isLobby || state.phase === 'gameover');
+  if (state.phase === 'place' && cur) statusEl.textContent = `${cur.name}'s turn — placing a tile`;
+  else if (state.phase === 'conductor' && cur) statusEl.textContent = `${cur.name} — choosing a conductor`;
 
   // Lobby Players
   if (isLobby) {
@@ -264,7 +290,7 @@ function updateTVUI() {
     (document.getElementById('startBtn') as HTMLButtonElement).disabled = state.lobbyPlayers.length === 0;
   }
 
-  // Score Strip (with Conductors Left!)
+  // Score Strip (compact single-row for up to 4 players!)
   const strip = document.getElementById('scoreStrip')!;
   strip.innerHTML = '';
   for (const pl of state.players) {
@@ -274,64 +300,64 @@ function updateTVUI() {
     card.style.borderColor = active ? pl.color : '#2A384F';
     card.style.background = active ? pl.soft : '#1E293B';
     const icon = document.createElement('canvas');
-    icon.width = 48; icon.height = 48; icon.style.width = '24px'; icon.style.height = '24px';
+    icon.width = 44; icon.height = 44; icon.style.width = '22px'; icon.style.height = '22px';
     const ic = icon.getContext('2d')!; ic.scale(2, 2);
-    drawAnimal(ic, pl.animal, 12, 13, 10);
+    drawAnimal(ic, pl.animal, 11, 12, 9);
     card.appendChild(icon);
     const info = document.createElement('span');
-    info.innerHTML = `<strong>${pl.name}</strong>: <strong>${pl.score}</strong> pts <span style="margin-left:6px;padding:2px 7px;border-radius:8px;background:#0F172A;font-size:13px">🐾 ${pl.conductors}/6</span>`;
+    info.innerHTML = `<strong>${pl.name}</strong>: <strong>${pl.score}</strong> <span style="margin-left:4px;padding:1px 6px;border-radius:7px;background:#0F172A;font-size:12px">🐾${pl.conductors}/6</span>`;
     card.appendChild(info);
     strip.appendChild(card);
   }
 
-  // Public Market Display
-  const mStrip = document.getElementById('tvMarketStrip')!;
-  mStrip.innerHTML = '';
-  for (const tile of state.market) {
-    const box = document.createElement('div');
-    box.style.padding = '3px';
-    box.style.borderRadius = '10px';
-    box.style.background = '#233044';
-    box.style.border = '1px solid #364966';
-    box.appendChild(renderMiniTileCanvas(tile, 42));
-    mStrip.appendChild(box);
-  }
-
-  // Deck Remaining by Tile Type
+  // Update Right Sidebar Deck Remaining Counts (real mini hex thumbnails!)
   const counts = new Map<string, number>();
   for (const t of state.deck) counts.set(t.id, (counts.get(t.id) || 0) + 1);
-  const bd = document.getElementById('deckBreakdown')!;
-  bd.innerHTML = '';
+  document.getElementById('deckTotalCount')!.textContent = String(state.deck.length);
   for (const tpl of TILE_TEMPLATES) {
+    const entry = deckTileElements.get(tpl.id);
+    if (!entry) continue;
     const left = counts.get(tpl.id) || 0;
-    const chip = document.createElement('span');
-    chip.className = `chip${left === 0 ? ' empty' : ''}`;
-    chip.textContent = `${tpl.icon} ${tpl.short}: ${left}`;
-    bd.appendChild(chip);
+    entry.badge.textContent = `×${left}`;
+    entry.item.classList.toggle('empty', left === 0);
   }
 }
 
+// Uncapped auto-framing camera: ALWAYS keeps 100% of every placed tile inside the TV screen!
 function updateTVAutoCamera(w: number, h: number) {
-  let minX = -HEX_R * 2.2;
-  let maxX = HEX_R * 2.2;
-  let minY = -HEX_R * 2.2;
-  let maxY = HEX_R * 2.2;
-  for (const cell of Object.values(state.board)) {
-    const px = hexToPixel(cell.q, cell.r);
-    minX = Math.min(minX, px.x - HEX_R * 1.4); maxX = Math.max(maxX, px.x + HEX_R * 1.4);
-    minY = Math.min(minY, px.y - HEX_R * 1.4); maxY = Math.max(maxY, px.y + HEX_R * 1.4);
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+
+  const includeHex = (q: number, r: number) => {
+    const px = hexToPixel(q, r);
+    minX = Math.min(minX, px.x - HEX_R * 1.15);
+    maxX = Math.max(maxX, px.x + HEX_R * 1.15);
+    minY = Math.min(minY, px.y - HEX_R * 1.15);
+    maxY = Math.max(maxY, px.y + HEX_R * 1.15);
+  };
+
+  for (const cell of Object.values(state.board)) includeHex(cell.q, cell.r);
+  if (state.preview) includeHex(state.preview.q, state.preview.r);
+
+  if (!Number.isFinite(minX)) {
+    minX = -HEX_R * 2; maxX = HEX_R * 2; minY = -HEX_R * 2; maxY = HEX_R * 2;
   }
-  if (state.preview) {
-    const px = hexToPixel(state.preview.q, state.preview.r);
-    minX = Math.min(minX, px.x - HEX_R * 1.4); maxX = Math.max(maxX, px.x + HEX_R * 1.4);
-    minY = Math.min(minY, px.y - HEX_R * 1.4); maxY = Math.max(maxY, px.y + HEX_R * 1.4);
-  }
-  const targetZoom = Math.min(1.25, Math.max(0.45, Math.min((w - 32) / Math.max(1, maxX - minX), (h - 32) / Math.max(1, maxY - minY))));
+
+  const padX = 48;
+  const padY = 48;
+  const spanX = Math.max(HEX_R * 3.5, maxX - minX);
+  const spanY = Math.max(HEX_R * 3.5, maxY - minY);
+  const targetZoom = Math.min(
+    1.25,
+    Math.max(0.14, Math.min((w - padX) / spanX, (h - padY) / spanY))
+  );
   const cx = (minX + maxX) / 2;
   const cy = (minY + maxY) / 2;
-  tvCam.zoom += (targetZoom - tvCam.zoom) * 0.1;
-  tvCam.x += (-cx * tvCam.zoom - tvCam.x) * 0.1;
-  tvCam.y += (-cy * tvCam.zoom - tvCam.y) * 0.1;
+  tvCam.zoom += (targetZoom - tvCam.zoom) * 0.12;
+  tvCam.x += (-cx * tvCam.zoom - tvCam.x) * 0.12;
+  tvCam.y += (-cy * tvCam.zoom - tvCam.y) * 0.12;
 }
 
 let lastTime = performance.now();
@@ -413,6 +439,7 @@ document.getElementById('soundBtn')!.onclick = () => {
   if (isSoundEnabled()) SFX.tap();
 };
 
+initDeckSidebar();
 loadJoinInfo();
 connectWS();
 updateTVUI();

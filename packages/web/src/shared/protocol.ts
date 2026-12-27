@@ -4,7 +4,8 @@ export type PhoneAction =
   | { type: 'join'; name: string; animal?: AnimalType }
   | { type: 'startGame' }
   | { type: 'addBot' }
-  | { type: 'selectTile'; source: 'hand' | 'market'; idx: number }
+  | { type: 'selectTile'; idx: number }
+  | { type: 'redrawHand' }
   | { type: 'preview'; q: number; r: number; rot?: number }
   | { type: 'rotate'; delta?: number }
   | { type: 'confirmPlace' }

@@ -6,11 +6,11 @@ import {
   executeBotTurn,
   findFirstPlayableSelection,
   getConductorOptions,
-  getValidSlotsForTile,
   isValidPlacement,
   joinLobby,
   keyOf,
   placeConductor,
+  redrawHand,
   selectTile,
   setPreview,
   startGame,
@@ -29,7 +29,7 @@ function mulberry32(seed: number) {
 }
 
 describe('Critter Metro Engine', () => {
-  it('deals hands + public market and sizes turns so deck has ~20% extra tiles', () => {
+  it('deals 3-tile private hands with 2 redraws each and sizes turns with ~20% extra deck buffer', () => {
     const state = createLobbyState();
     joinLobby(state, 'c1', 'Alice');
     joinLobby(state, 'c2', 'Bob');
@@ -38,9 +38,38 @@ describe('Critter Metro Engine', () => {
     expect(state.phase).toBe('place');
     expect(state.players).toHaveLength(2);
     expect(state.players[0].hand).toHaveLength(3);
-    expect(state.market).toHaveLength(3);
+    expect(state.players[0].redrawsLeft).toBe(2);
+    expect(state.market).toHaveLength(0);
     expect(state.deck.length).toBeGreaterThanOrEqual(Math.floor(state.totalTurns * 1.15));
     expect(state.totalTurns % 2).toBe(0);
+  });
+
+  it('allows each player to redraw their 3 tiles up to 2 times without losing their turn', () => {
+    const rng = mulberry32(123);
+    const state = createLobbyState();
+    joinLobby(state, 'c1', 'Alice');
+    joinLobby(state, 'c2', 'Bob');
+    startGame(state, rng);
+
+    const deckLenBefore = state.deck.length;
+    const turnsBefore = state.turnsLeft;
+
+    redrawHand(state, rng);
+    expect(state.players[0].redrawsLeft).toBe(1);
+    expect(state.players[0].hand).toHaveLength(3);
+    expect(state.deck.length).toBe(deckLenBefore);
+    expect(state.turnsLeft).toBe(turnsBefore);
+    expect(state.currentPlayer).toBe(0);
+    expect(findFirstPlayableSelection(state, state.players[0])).not.toBeNull();
+
+    redrawHand(state, rng);
+    expect(state.players[0].redrawsLeft).toBe(0);
+
+    // 3rd attempt should be a no-op
+    const handSnapshot = state.players[0].hand.map(t => t.uid);
+    redrawHand(state, rng);
+    expect(state.players[0].redrawsLeft).toBe(0);
+    expect(state.players[0].hand.map(t => t.uid)).toEqual(handSnapshot);
   });
 
   it('scores completed parks at 3 points per tile and spawns living park animation', () => {
@@ -49,12 +78,10 @@ describe('Critter Metro Engine', () => {
     joinLobby(state, 'c2', 'Bob');
     startGame(state, mulberry32(7));
 
-    // Grand Central at (0,0) has a park on edge 3 (South).
-    // Place Pocket Park (park on edge 0 = North) at (0,1) with rot=0 to close the 2-tile park!
     const pocketTpl = TILE_TEMPLATES.find(t => t.id === 'park_edge')!;
     const { count, ...rest } = pocketTpl;
     state.players[0].hand[0] = { ...rest, uid: 999 };
-    selectTile(state, 'hand', 0);
+    selectTile(state, 0);
     expect(isValidPlacement(state.board, state.players[0].hand[0], 0, 1, 0)).toBe(true);
 
     setPreview(state, 0, 1, 0);
@@ -67,7 +94,6 @@ describe('Critter Metro Engine', () => {
 
     placeConductor(state, parkOptIdx, mulberry32(7));
 
-    // 2 tiles * 3 pts/tile = 6 pts, conductor returned, park animation spawned!
     expect(state.players[0].score).toBe(6);
     expect(state.players[0].conductors).toBe(6);
     expect(state.parkAnims).toHaveLength(1);
@@ -81,7 +107,6 @@ describe('Critter Metro Engine', () => {
 
     const plainTpl = TILE_TEMPLATES.find(t => t.id === 'landmark_plaza')!;
     const { count, ...plainRest } = plainTpl;
-    // Surround a Ferris Wheel at (0, -2) with 5 plain tiles first, then place the 6th to complete it
     state.board[keyOf(0, -2)] = {
       q: 0,
       r: -2,
@@ -108,38 +133,14 @@ describe('Critter Metro Engine', () => {
       };
     });
 
-    // Place the 6th neighbor at (-1, -2)
     state.players[0].hand[0] = { ...plainRest, center: 'none', uid: 899 };
-    selectTile(state, 'hand', 0);
+    selectTile(state, 0);
     setPreview(state, -1, -2, 0);
     confirmPlacement(state, mulberry32(11));
 
     expect(state.players[0].score).toBe(15);
     expect(state.players[0].conductors).toBe(6);
     expect(state.landmarkAnims).toHaveLength(1);
-  });
-
-  it('auto-refills played public tile without an extra draft phase', () => {
-    const state = createLobbyState();
-    joinLobby(state, 'c1', 'Alice');
-    joinLobby(state, 'c2', 'Bob');
-    startGame(state, mulberry32(99));
-
-    const initialDeckLen = state.deck.length;
-    const marketTile = state.market[0];
-    const slots = getValidSlotsForTile(state.board, marketTile);
-    const [fk, rots] = slots.entries().next().value!;
-    const [q, r] = fk.split(',').map(Number);
-
-    selectTile(state, 'market', 0);
-    setPreview(state, q, r, rots[0]);
-    confirmPlacement(state, mulberry32(99));
-    if (state.phase === 'conductor') placeConductor(state, null, mulberry32(99));
-
-    expect(state.market).toHaveLength(3);
-    expect(state.deck.length).toBe(initialDeckLen - 1);
-    expect(state.currentPlayer).toBe(1);
-    expect(state.phase).toBe('place');
   });
 
   it('completes 50 randomized bot-vs-bot games cleanly without crashes or deadlocks', () => {
@@ -152,7 +153,7 @@ describe('Critter Metro Engine', () => {
       startGame(state, rng);
 
       let guard = 0;
-      while (state.phase !== 'gameover' && guard < 120) {
+      while (state.phase !== 'gameover' && guard < 160) {
         const cur = state.players[state.currentPlayer];
         expect(findFirstPlayableSelection(state, cur)).not.toBeNull();
         executeBotTurn(state, rng);

@@ -63,13 +63,13 @@ export interface PlayerState {
   connected: boolean;
   score: number;
   conductors: number;
+  redrawsLeft: number;
   hand: TileInstance[];
   missionIds: string[];
   stats: PlayerStats;
 }
 
 export interface TileSelection {
-  source: 'hand' | 'market';
   idx: number;
 }
 

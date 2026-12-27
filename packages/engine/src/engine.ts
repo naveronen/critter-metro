@@ -66,7 +66,7 @@ export function createLobbyState(): GameState {
     deck: [],
     market: [],
     board: {},
-    selection: { source: 'hand', idx: 0 },
+    selection: { idx: 0 },
     preview: null,
     lastPlacedKey: null,
     trains: [],
@@ -178,6 +178,7 @@ export function startGame(state: GameState, rng: RngFn = Math.random): GameState
     connected: lp.connected,
     score: 0,
     conductors: 6,
+    redrawsLeft: 2,
     hand: [deck.pop()!, deck.pop()!, deck.pop()!],
     missionIds: [
       missionsDeck[(i * 2) % missionsDeck.length].id,
@@ -193,7 +194,6 @@ export function startGame(state: GameState, rng: RngFn = Math.random): GameState
     }
   }));
 
-  const market = [deck.pop()!, deck.pop()!, deck.pop()!];
   const rawTurns = Math.floor(deck.length / 1.2);
   const totalTurns = Math.max(players.length * 6, Math.floor(rawTurns / players.length) * players.length);
 
@@ -203,7 +203,7 @@ export function startGame(state: GameState, rng: RngFn = Math.random): GameState
   state.totalTurns = totalTurns;
   state.turnsLeft = totalTurns;
   state.deck = deck;
-  state.market = market;
+  state.market = [];
   state.board = {
     [keyOf(0, 0)]: {
       q: 0,
@@ -223,7 +223,7 @@ export function startGame(state: GameState, rng: RngFn = Math.random): GameState
   state.popups = [];
 
   ensurePlayerHasPlayableTile(state, players[0], rng);
-  state.selection = findFirstPlayableSelection(state, players[0]) || { source: 'hand', idx: 0 };
+  state.selection = findFirstPlayableSelection(state, players[0]) || { idx: 0 };
   pushToast(state, `Game started! ${totalTurns} turns to build your critter city!`);
   return state;
 }
@@ -231,17 +231,12 @@ export function startGame(state: GameState, rng: RngFn = Math.random): GameState
 export function getSelectedTile(state: GameState): TileInstance | null {
   const p = state.players[state.currentPlayer];
   if (!p) return null;
-  return state.selection.source === 'hand'
-    ? (p.hand[state.selection.idx] ?? null)
-    : (state.market[state.selection.idx] ?? null);
+  return p.hand[state.selection.idx] ?? null;
 }
 
 export function findFirstPlayableSelection(state: GameState, player: PlayerState): TileSelection | null {
   for (let i = 0; i < player.hand.length; i++) {
-    if (getValidSlotsForTile(state.board, player.hand[i]).size > 0) return { source: 'hand', idx: i };
-  }
-  for (let i = 0; i < state.market.length; i++) {
-    if (getValidSlotsForTile(state.board, state.market[i]).size > 0) return { source: 'market', idx: i };
+    if (getValidSlotsForTile(state.board, player.hand[i]).size > 0) return { idx: i };
   }
   return null;
 }
@@ -264,13 +259,32 @@ function pushToast(state: GameState, text: string) {
   state.toast = { seq: state.nextEventSeq++, text };
 }
 
-export function selectTile(state: GameState, source: 'hand' | 'market', idx: number): GameState {
+export function selectTile(state: GameState, idx: number): GameState {
   if (state.phase !== 'place') return state;
   const p = state.players[state.currentPlayer];
-  const list = source === 'hand' ? p.hand : state.market;
-  if (idx < 0 || idx >= list.length) return state;
-  state.selection = { source, idx };
+  if (idx < 0 || idx >= p.hand.length) return state;
+  state.selection = { idx };
   state.preview = null;
+  return state;
+}
+
+export function redrawHand(state: GameState, rng: RngFn = Math.random): GameState {
+  if (state.phase !== 'place') return state;
+  const p = state.players[state.currentPlayer];
+  if (!p || p.redrawsLeft <= 0 || state.deck.length === 0) return state;
+
+  const handSize = p.hand.length;
+  state.deck.push(...p.hand);
+  p.hand = [];
+  state.deck = shuffle(state.deck, rng);
+  for (let i = 0; i < handSize && state.deck.length > 0; i++) {
+    p.hand.push(state.deck.pop()!);
+  }
+  p.redrawsLeft--;
+  ensurePlayerHasPlayableTile(state, p, rng);
+  state.selection = findFirstPlayableSelection(state, p) || { idx: 0 };
+  state.preview = null;
+  pushToast(state, `🎲 ${p.name} drew new tiles! (${p.redrawsLeft} redraw${p.redrawsLeft === 1 ? '' : 's'} left)`);
   return state;
 }
 
@@ -530,15 +544,10 @@ export function confirmPlacement(state: GameState, rng: RngFn = Math.random): Ga
   state.board[k] = { q, r, tile, rot, conductors: [] };
   state.turnsLeft = Math.max(0, state.turnsLeft - 1);
 
-  const { source, idx } = state.selection;
+  const { idx } = state.selection;
   const replacement = state.deck.length > 0 ? state.deck.pop()! : null;
-  if (source === 'hand') {
-    if (replacement) p.hand[idx] = replacement;
-    else p.hand.splice(idx, 1);
-  } else {
-    if (replacement) state.market[idx] = replacement;
-    else state.market.splice(idx, 1);
-  }
+  if (replacement) p.hand[idx] = replacement;
+  else p.hand.splice(idx, 1);
 
   state.preview = null;
   state.lastPlacedKey = k;
@@ -795,17 +804,14 @@ export function executeBotTurn(state: GameState, rng: RngFn = Math.random): Game
   if (!p || !p.isBot) return state;
 
   if (state.phase === 'place') {
-    const candidates = [
-      ...p.hand.map((tile, idx) => ({ source: 'hand' as const, idx, tile })),
-      ...state.market.map((tile, idx) => ({ source: 'market' as const, idx, tile }))
-    ];
-    let best: { source: 'hand' | 'market'; idx: number; q: number; r: number; rot: number; score: number } | null = null;
+    const candidates = p.hand.map((tile, idx) => ({ idx, tile }));
+    let best: { idx: number; q: number; r: number; rot: number; score: number } | null = null;
     for (const cand of candidates) {
       for (const [fk, rots] of getValidSlotsForTile(state.board, cand.tile).entries()) {
         const { q, r } = parseKey(fk);
         for (const rot of rots) {
           const score = rng() + (cand.tile.center === 'station' ? 0.4 : 0) + (cand.tile.center === 'landmark' ? 0.3 : 0);
-          if (!best || score > best.score) best = { source: cand.source, idx: cand.idx, q, r, rot, score };
+          if (!best || score > best.score) best = { idx: cand.idx, q, r, rot, score };
         }
       }
     }
@@ -813,7 +819,7 @@ export function executeBotTurn(state: GameState, rng: RngFn = Math.random): Game
       finishGame(state);
       return state;
     }
-    state.selection = { source: best.source, idx: best.idx };
+    state.selection = { idx: best.idx };
     state.preview = { q: best.q, r: best.r, rot: best.rot };
     confirmPlacement(state, rng);
   }

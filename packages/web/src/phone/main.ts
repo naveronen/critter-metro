@@ -10,8 +10,7 @@ import {
   isMissionCompleted,
   parseKey,
   pixelToHex,
-  type GameState,
-  type TileInstance
+  type GameState
 } from '@critter-metro/engine';
 import {
   drawAnimal,
@@ -141,31 +140,33 @@ function updatePhoneUI() {
   document.getElementById('conductorPanel')!.classList.toggle('hidden', !(state.phase === 'conductor' && myTurn));
   document.getElementById('overPanel')!.classList.toggle('hidden', state.phase !== 'gameover');
 
-  // Hand & Public Market
-  const renderChoices = (container: HTMLElement, tiles: TileInstance[], source: 'hand' | 'market') => {
-    container.innerHTML = '';
-    tiles.forEach((tile, idx) => {
-      const playable = getValidSlotsForTile(state!.board, tile).size > 0;
-      const isSelected = myTurn && state!.selection.source === source && state!.selection.idx === idx;
-      const btn = document.createElement('button');
-      btn.className = `tile-btn${isSelected ? ' selected' : ''}${playable ? '' : ' disabled'}`;
-      btn.appendChild(renderMiniTileCanvas(tile, 52));
-      const lbl = document.createElement('span');
-      lbl.textContent = tile.short;
-      btn.appendChild(lbl);
-      btn.onclick = () => {
-        if (!myTurn || state!.phase !== 'place') return;
-        SFX.tap();
-        sendAction({ type: 'selectTile', source, idx });
-      };
-      container.appendChild(btn);
-    });
-  };
-  renderChoices(document.getElementById('handGrid')!, me.hand, 'hand');
-  renderChoices(document.getElementById('marketGrid')!, state.market, 'market');
+  // Private 3-Tile Hand
+  const handGrid = document.getElementById('handGrid')!;
+  handGrid.innerHTML = '';
+  me.hand.forEach((tile, idx) => {
+    const playable = getValidSlotsForTile(state!.board, tile).size > 0;
+    const isSelected = myTurn && state!.selection.idx === idx;
+    const btn = document.createElement('button');
+    btn.className = `tile-btn${isSelected ? ' selected' : ''}${playable ? '' : ' disabled'}`;
+    btn.appendChild(renderMiniTileCanvas(tile, 60));
+    const lbl = document.createElement('span');
+    lbl.textContent = tile.short;
+    btn.appendChild(lbl);
+    btn.onclick = () => {
+      if (!myTurn || state!.phase !== 'place') return;
+      SFX.tap();
+      sendAction({ type: 'selectTile', idx });
+    };
+    handGrid.appendChild(btn);
+  });
 
   (document.getElementById('rotateBtn') as HTMLButtonElement).disabled = !myTurn || !state.preview;
   (document.getElementById('placeBtn') as HTMLButtonElement).disabled = !myTurn || !state.preview;
+
+  const redrawBtn = document.getElementById('redrawBtn') as HTMLButtonElement;
+  const left = me.redrawsLeft ?? 0;
+  redrawBtn.textContent = left > 0 ? `🎲 New Random Tiles (${left} left)` : '🎲 No Redraws Left';
+  redrawBtn.disabled = !myTurn || state.phase !== 'place' || left <= 0 || state.deck.length === 0;
 
   // Conductors
   if (state.phase === 'conductor' && myTurn && state.lastPlacedKey) {
@@ -329,9 +330,10 @@ document.getElementById('phoneStartBtn')!.onclick = () => sendAction({ type: 'st
 document.getElementById('phoneAddBotBtn')!.onclick = () => sendAction({ type: 'addBot' });
 document.getElementById('rotateBtn')!.onclick = () => { SFX.rotate(); sendAction({ type: 'rotate', delta: 1 }); };
 document.getElementById('placeBtn')!.onclick = () => { SFX.place(); sendAction({ type: 'confirmPlace' }); };
+document.getElementById('redrawBtn')!.onclick = () => { SFX.rotate(); sendAction({ type: 'redrawHand' }); };
 document.getElementById('phonePlayAgainBtn')!.onclick = () => sendAction({ type: 'playAgain' });
 document.getElementById('zoomInBtn')!.onclick = () => { phoneCam.zoom = Math.min(1.5, phoneCam.zoom * 1.18); };
-document.getElementById('zoomOutBtn')!.onclick = () => { phoneCam.zoom = Math.max(0.38, phoneCam.zoom * 0.85); };
+document.getElementById('zoomOutBtn')!.onclick = () => { phoneCam.zoom = Math.max(0.32, phoneCam.zoom * 0.85); };
 document.getElementById('centerBtn')!.onclick = () => { phoneCam.x = 0; phoneCam.y = 0; phoneCam.zoom = 0.72; };
 
 connectWS();

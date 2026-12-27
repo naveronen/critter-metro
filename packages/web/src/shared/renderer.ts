@@ -193,18 +193,64 @@ export function drawTile(
     }
   }
 
+  // Draw crisp parallel double steel rails + perpendicular ladder cross-ties!
   for (const tg of tile.trackGroups) {
     const rotTg = getRotatedGroup(tg, rot);
     const p1 = rotTg[0] === 'center' ? { x: 0, y: 0 } : edgePt(rotTg[0] as number);
     const p2 = rotTg[1] === 'center' ? { x: 0, y: 0 } : edgePt(rotTg[1] as number);
-    const strokeTrack = (w: number, col: string, dash: number[] = []) => {
-      c.beginPath(); c.moveTo(p1.x, p1.y); c.quadraticCurveTo(0, 0, p2.x, p2.y);
-      c.lineWidth = w; c.strokeStyle = col; c.setLineDash(dash); c.lineCap = 'round'; c.stroke();
-    };
-    strokeTrack(R * 0.22, THEME.trackTie, [R * 0.08, R * 0.11]);
-    strokeTrack(R * 0.15, THEME.trackBed);
-    strokeTrack(R * 0.06, THEME.trackRail);
-    c.setLineDash([]);
+
+    // Sample points & unit normals along quadratic Bezier (p1 -> (0,0) -> p2)
+    const steps = 16;
+    const pts: Array<{ x: number; y: number; nx: number; ny: number }> = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const mt = 1 - t;
+      const x = mt * mt * p1.x + t * t * p2.x;
+      const y = mt * mt * p1.y + t * t * p2.y;
+      let dx = 2 * mt * (0 - p1.x) + 2 * t * (p2.x - 0);
+      let dy = 2 * mt * (0 - p1.y) + 2 * t * (p2.y - 0);
+      const len = Math.hypot(dx, dy) || 1;
+      dx /= len;
+      dy /= len;
+      pts.push({ x, y, nx: -dy, ny: dx });
+    }
+
+    // Subtle dark track gravel bed
+    c.beginPath();
+    c.moveTo(p1.x, p1.y);
+    c.quadraticCurveTo(0, 0, p2.x, p2.y);
+    c.lineWidth = R * 0.26;
+    c.strokeStyle = 'rgba(12, 18, 28, 0.55)';
+    c.lineCap = 'round';
+    c.stroke();
+
+    // Perpendicular cross-tie sleepers
+    const tieHalf = R * 0.115;
+    c.strokeStyle = '#94A3B8';
+    c.lineWidth = Math.max(1.2, R * 0.036);
+    c.lineCap = 'round';
+    for (let i = 1; i < steps; i += 2) {
+      const pt = pts[i];
+      c.beginPath();
+      c.moveTo(pt.x - pt.nx * tieHalf, pt.y - pt.ny * tieHalf);
+      c.lineTo(pt.x + pt.nx * tieHalf, pt.y + pt.ny * tieHalf);
+      c.stroke();
+    }
+
+    // Two parallel metallic steel rails
+    const railOff = R * 0.068;
+    c.strokeStyle = '#E2E8F0';
+    c.lineWidth = Math.max(1.3, R * 0.038);
+    for (const side of [-1, 1]) {
+      c.beginPath();
+      pts.forEach((pt, i) => {
+        const rx = pt.x + pt.nx * railOff * side;
+        const ry = pt.y + pt.ny * railOff * side;
+        if (i === 0) c.moveTo(rx, ry);
+        else c.lineTo(rx, ry);
+      });
+      c.stroke();
+    }
   }
 
   if (tile.center === 'station') {
@@ -216,10 +262,10 @@ export function drawTile(
   } else if (tile.center === 'landmark') {
     const plazaColors: Record<string, string> = { ferris: '#F6C445', clock: '#F4A261', zoo: '#8AC926', aquarium: '#38BDF8' };
     c.fillStyle = (tile.landmarkType && plazaColors[tile.landmarkType]) || '#F6C445';
-    c.beginPath(); c.arc(0, 0, R * 0.36, 0, Math.PI * 2); c.fill();
-    c.strokeStyle = '#FFFFFF'; c.lineWidth = Math.max(1.5, R * 0.05); c.stroke();
-    c.font = `${Math.round(R * 0.40)}px sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.fillText((tile.landmarkType && LANDMARK_ICONS[tile.landmarkType]) || '🎡', 0, 1);
+    c.beginPath(); c.arc(0, 0, R * 0.47, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = '#FFFFFF'; c.lineWidth = Math.max(2, R * 0.055); c.stroke();
+    c.font = `${Math.round(R * 0.56)}px sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText((tile.landmarkType && LANDMARK_ICONS[tile.landmarkType]) || '🎡', 0, 2);
   }
   c.restore();
 
@@ -229,23 +275,26 @@ export function drawTile(
   for (const cond of conductors) {
     const pl = players[cond.playerId];
     if (!pl) continue;
-    let ox = 0;
-    let oy = 0;
+    let ox = R * 0.38;
+    let oy = R * 0.30;
+    let badgeR = R * 0.24;
     if (cond.featureType === 'track') {
       const ep = (getRotatedGroup(tile.trackGroups[cond.groupIdx], rot).find(e => e !== 'center') as number | undefined) ?? 0;
       ox = Math.cos(EDGE_ANGLES[ep]) * R * 0.42;
       oy = Math.sin(EDGE_ANGLES[ep]) * R * 0.42;
+      badgeR = R * 0.28;
     } else if (cond.featureType === 'park') {
       const ep = getRotatedGroup(tile.parkGroups[cond.groupIdx], rot)[0] as number;
       ox = Math.cos(EDGE_ANGLES[ep]) * R * 0.48;
       oy = Math.sin(EDGE_ANGLES[ep]) * R * 0.48;
+      badgeR = R * 0.28;
     }
     c.save();
-    c.shadowColor = 'rgba(0,0,0,0.28)'; c.shadowBlur = 5; c.shadowOffsetY = 2;
-    c.fillStyle = '#FFFDF9'; c.beginPath(); c.arc(ox, oy, R * 0.30, 0, Math.PI * 2); c.fill();
+    c.shadowColor = 'rgba(0,0,0,0.32)'; c.shadowBlur = 5; c.shadowOffsetY = 2;
+    c.fillStyle = '#FFFDF9'; c.beginPath(); c.arc(ox, oy, badgeR, 0, Math.PI * 2); c.fill();
     c.shadowColor = 'transparent';
-    c.strokeStyle = pl.color; c.lineWidth = Math.max(2.6, R * 0.065); c.stroke();
-    drawAnimal(c, pl.animal, ox, oy + R * 0.04, R * 0.23);
+    c.strokeStyle = pl.color; c.lineWidth = Math.max(2.4, R * 0.06); c.stroke();
+    drawAnimal(c, pl.animal, ox, oy + badgeR * 0.12, badgeR * 0.76);
     c.restore();
   }
   c.restore();
