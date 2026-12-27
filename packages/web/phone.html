@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Critter Metro — Phone Controller</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    html, body { width: 100%; min-height: 100%; background: #0E141D; color: #F8FAFC; font-family: system-ui, -apple-system, sans-serif; }
+    .app { max-width: 480px; margin: 0 auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; min-height: 100dvh; }
+    .card { background: #182130; border: 1px solid #2A384F; border-radius: 18px; padding: 12px; }
+    .header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .title { font-size: 18px; font-weight: 800; }
+    .muted { color: #94A3B8; font-size: 13px; }
+    .input { width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid #364966; background: #0F1724; color: #fff; font-size: 16px; }
+    .btn { width: 100%; border: none; border-radius: 14px; padding: 13px 16px; font-size: 15px; font-weight: 800; cursor: pointer; background: #3B9EEB; color: #fff; }
+    .btn.secondary { background: #233044; color: #E2E8F0; border: 1px solid #364966; }
+    .btn:disabled { opacity: 0.4; cursor: default; }
+    .map-wrap { position: relative; width: 100%; height: 245px; border-radius: 16px; overflow: hidden; border: 2px solid #2A384F; background: #131922; }
+    #phoneCanvas { width: 100%; height: 100%; display: block; touch-action: none; }
+    .map-tools { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; }
+    .tool-btn { width: 34px; height: 34px; border-radius: 10px; border: 1px solid #364966; background: rgba(24,33,48,0.92); color: #fff; font-weight: 800; font-size: 16px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .tile-btn { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px; border-radius: 14px; border: 2px solid #2A384F; background: #1E293B; color: #CBD5E1; font-size: 12px; font-weight: 600; cursor: pointer; }
+    .tile-btn.selected { border-color: #63B8FF; box-shadow: 0 0 0 2px rgba(99,184,255,0.35); background: #24344D; }
+    .tile-btn.disabled { opacity: 0.35; }
+    .section-label { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: #94A3B8; margin-bottom: 6px; display: flex; justify-content: space-between; }
+    .cond-btn { width: 100%; text-align: left; display: flex; align-items: center; gap: 10px; padding: 11px 12px; border-radius: 12px; border: 1px solid #364966; background: #1E293B; color: #F8FAFC; font-size: 14px; font-weight: 700; cursor: pointer; }
+    .badge { width: 24px; height: 24px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-weight: 800; font-size: 13px; flex-shrink: 0; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <!-- Join Screen -->
+    <div id="joinView" class="card" style="margin-top:32px;display:flex;flex-direction:column;gap:14px">
+      <div style="text-align:center">
+        <div style="font-size:40px">🚆🐾</div>
+        <h1 class="title" style="font-size:24px;margin-top:4px">Join Critter Metro</h1>
+        <p class="muted" style="margin-top:4px">Enter your name to connect to the TV</p>
+      </div>
+      <input id="nameInput" class="input" type="text" placeholder="Your name (e.g. Maya)" maxlength="14" />
+      <button id="joinBtn" class="btn">Join Game on TV</button>
+      <div id="connStatus" class="muted" style="text-align:center">Connecting to TV...</div>
+    </div>
+
+    <!-- Waiting Lobby Screen -->
+    <div id="lobbyView" class="card hidden" style="margin-top:24px;display:flex;flex-direction:column;gap:14px;text-align:center">
+      <div style="font-size:36px">🎉</div>
+      <h2 class="title">You're in the Lobby!</h2>
+      <p id="lobbyWelcome" class="muted">Waiting for other players...</p>
+      <button id="phoneStartBtn" class="btn">▶ Start Game on TV</button>
+      <button id="phoneAddBotBtn" class="btn secondary">🤖 Add Friendly Bot</button>
+    </div>
+
+    <!-- Active Game Controller -->
+    <div id="gameView" class="hidden" style="display:flex;flex-direction:column;gap:10px">
+      <div class="card header">
+        <div style="display:flex;align-items:center;gap:10px">
+          <canvas id="myMascot" width="38" height="38" style="border-radius:999px"></canvas>
+          <div>
+            <div id="myName" class="title" style="font-size:16px">Fox</div>
+            <div id="turnBanner" class="muted">Waiting for your turn...</div>
+          </div>
+        </div>
+        <div style="text-align:right">
+          <div id="myScore" style="font-size:17px;font-weight:800">0 pts</div>
+          <div id="myConductors" class="muted">🐾 6 / 6</div>
+        </div>
+      </div>
+
+      <!-- Touch Hex Map -->
+      <div class="map-wrap">
+        <canvas id="phoneCanvas"></canvas>
+        <div class="map-tools">
+          <button id="zoomInBtn" class="tool-btn">+</button>
+          <button id="zoomOutBtn" class="tool-btn">−</button>
+          <button id="centerBtn" class="tool-btn">⌖</button>
+        </div>
+      </div>
+
+      <!-- Place Controls -->
+      <div id="placePanel" class="card" style="display:flex;flex-direction:column;gap:10px">
+        <div class="grid-2">
+          <button id="rotateBtn" class="btn secondary" disabled>↻ Rotate</button>
+          <button id="placeBtn" class="btn" disabled>✓ Place Tile</button>
+        </div>
+        <div>
+          <div class="section-label"><span>Your Hand (Private)</span><span>Auto-refills</span></div>
+          <div id="handGrid" class="grid-3"></div>
+        </div>
+        <div>
+          <div class="section-label"><span>Public Tiles (Shared)</span><span>Auto-refills</span></div>
+          <div id="marketGrid" class="grid-3"></div>
+        </div>
+      </div>
+
+      <!-- Conductor Picker -->
+      <div id="conductorPanel" class="card hidden" style="display:flex;flex-direction:column;gap:8px">
+        <div class="title" style="font-size:15px">Place an Animal Conductor?</div>
+        <div class="muted">Tap a numbered pin on the map above or choose below:</div>
+        <div id="conductorList" style="display:flex;flex-direction:column;gap:8px"></div>
+      </div>
+
+      <!-- Game Over -->
+      <div id="overPanel" class="card hidden" style="text-align:center;display:flex;flex-direction:column;gap:10px">
+        <div class="title">🏁 Look at the TV for Final Scores!</div>
+        <button id="phonePlayAgainBtn" class="btn">🔄 Play Again</button>
+      </div>
+
+      <!-- Private Secret Missions -->
+      <div class="card">
+        <div class="section-label" style="margin-bottom:8px"><span>🎯 Your Secret Missions</span><span>Private</span></div>
+        <div id="missionsBox" style="display:flex;flex-direction:column;gap:6px"></div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/phone/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Critter Metro — Google TV</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #0E141D; color: #F8FAFC; font-family: system-ui, -apple-system, sans-serif; }
+    .tv-root { display: flex; flex-direction: column; width: 100vw; height: 100vh; padding: 18px 24px; gap: 12px; }
+    .hud { display: flex; align-items: center; justify-content: space-between; gap: 16px; background: #182130; border: 1px solid #2A384F; border-radius: 16px; padding: 10px 18px; }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand h1 { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+    .pill { background: #233044; border: 1px solid #364966; border-radius: 12px; padding: 6px 14px; font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+    .scores { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .score-card { display: flex; align-items: center; gap: 10px; padding: 6px 14px; border-radius: 14px; border: 2px solid #2A384F; background: #1E293B; font-size: 16px; }
+    .stage { position: relative; flex: 1; min-height: 0; border-radius: 20px; overflow: hidden; border: 2px solid #2A384F; background: #131922; }
+    #tvCanvas { width: 100%; height: 100%; display: block; }
+    .lobby-overlay { position: absolute; inset: 0; background: radial-gradient(circle at 30% 30%, #1F2B40, #0E141D 78%); display: flex; align-items: center; justify-content: center; padding: 32px; gap: 40px; }
+    .lobby-left { display: flex; flex-direction: column; align-items: center; gap: 14px; background: #FFFDF9; color: #1E293B; padding: 24px; border-radius: 24px; box-shadow: 0 20px 50px rgba(0,0,0,0.45); }
+    .lobby-left .url { font-family: monospace; font-size: 15px; background: #EEF2F7; padding: 6px 12px; border-radius: 10px; font-weight: 700; }
+    .lobby-right { max-width: 520px; width: 100%; display: flex; flex-direction: column; gap: 16px; }
+    .lobby-right h2 { font-size: 36px; font-weight: 900; }
+    .lobby-players { display: flex; flex-direction: column; gap: 10px; }
+    .lobby-player { display: flex; align-items: center; justify-content: space-between; background: #182130; border: 2px solid #2A384F; border-radius: 14px; padding: 10px 16px; font-size: 18px; font-weight: 700; }
+    .btn-row { display: flex; gap: 12px; }
+    .btn { border: none; border-radius: 14px; padding: 12px 22px; font-size: 17px; font-weight: 800; cursor: pointer; background: #3B9EEB; color: #fff; }
+    .btn.secondary { background: #263449; color: #E2E8F0; border: 1px solid #3B4E6B; }
+    .btn:focus { outline: 3px solid #FFE066; outline-offset: 2px; }
+    .footer { display: flex; align-items: center; justify-content: space-between; gap: 18px; background: #182130; border: 1px solid #2A384F; border-radius: 16px; padding: 8px 16px; }
+    .market { display: flex; align-items: center; gap: 8px; shrink: 0; }
+    .deck-chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+    .chip { font-size: 13px; padding: 3px 8px; border-radius: 8px; background: #233044; border: 1px solid #334561; color: #E2E8F0; }
+    .chip.empty { opacity: 0.3; text-decoration: line-through; }
+    .toast { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); background: #3B9EEB; color: #fff; padding: 8px 18px; border-radius: 999px; font-size: 16px; font-weight: 700; opacity: 0; transition: opacity 0.25s; pointer-events: none; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="tv-root">
+    <div class="hud">
+      <div class="brand">
+        <span style="font-size:28px">🚆</span>
+        <div>
+          <h1>Critter Metro</h1>
+          <div id="tvStatus" style="font-size:14px;color:#94A3B8">Scan the QR code with your phones to join!</div>
+        </div>
+      </div>
+      <div id="scoreStrip" class="scores"></div>
+      <div class="pill">
+        <span>⏳ Turns Left:</span>
+        <span id="turnsLeftCount" style="color:#63B8FF">—</span>
+      </div>
+    </div>
+
+    <div class="stage">
+      <canvas id="tvCanvas"></canvas>
+      <div id="toast" class="toast"></div>
+
+      <!-- Lobby QR Overlay -->
+      <div id="lobbyOverlay" class="lobby-overlay">
+        <div class="lobby-left">
+          <div style="font-size:16px;font-weight:800">📱 Scan with Your Phone</div>
+          <canvas id="qrCanvas" width="240" height="240"></canvas>
+          <div id="joinUrlText" class="url">Loading Wi-Fi URL...</div>
+          <div style="font-size:13px;color:#64748B">Same Wi-Fi • No app install needed</div>
+        </div>
+        <div class="lobby-right">
+          <h2>🚆 Critter Metro</h2>
+          <p style="font-size:17px;color:#94A3B8;line-height:1.45">
+            Build hexagonal metro lines, parks, and landmarks together. Place tiles on your phone and watch cute animal passengers bring your city to life!
+          </p>
+          <div id="lobbyPlayers" class="lobby-players"></div>
+          <div class="btn-row">
+            <button id="startBtn" class="btn">▶ Start Game</button>
+            <button id="addBotBtn" class="btn secondary">🤖 Add Bunny Bot</button>
+            <button id="soundBtn" class="btn secondary">🔊 Sound On</button>
+          </div>
+        </div>
+      </div>
+
+      <button id="tvPlayAgainBtn" class="btn hidden" style="position:absolute;bottom:22px;left:50%;transform:translateX(-50%)">
+        🔄 Play Again
+      </button>
+    </div>
+
+    <div id="gameFooter" class="footer hidden">
+      <div class="market">
+        <span style="font-size:13px;font-weight:800;color:#94A3B8;text-transform:uppercase">Public</span>
+        <div id="tvMarketStrip" style="display:flex;gap:6px"></div>
+      </div>
+      <div id="deckBreakdown" class="deck-chips"></div>
+    </div>
+  </div>
+  <script type="module" src="/src/tv/main.ts"></script>
+</body>
+</html>
